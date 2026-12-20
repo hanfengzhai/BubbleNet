@@ -58,7 +58,9 @@ If you use BubbleNet in your research, please cite:
 @article{Zhai2022BubbleNet,
   author  = {Hanfeng Zhai and Quan Zhou and Guohui Hu},
   title   = {Predicting micro-bubble dynamics with semi-physics-informed deep learning},
-  journal = {Physics of Fluids},
+  journal = {AIP Advances},
+  volume  = {12},
+  pages   = {035153},
   year    = {2022},
   doi     = {10.1063/5.0079602}
 }
