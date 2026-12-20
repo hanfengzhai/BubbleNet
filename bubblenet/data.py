@@ -9,11 +9,18 @@ import torch
 
 
 class TimeStepNormalizer:
-    """Normalize each 2D field matrix (N_space, N_time) column-by-column by peak value."""
+    """Normalize each 2D field matrix (N_space, N_time) column-by-column.
 
-    def __init__(self, eps: float = 1e-12) -> None:
+    Default mode='max' divides by the signed column maximum to match
+    Code/TimeDiscretizedNormalizer.m exactly; mode='abs_max' divides by max(|col|).
+    """
+
+    def __init__(self, mode: str = "max", eps: float = 1e-12) -> None:
+        if mode not in {"max", "abs_max"}:
+            raise ValueError(f"mode must be 'max' or 'abs_max', got {mode!r}")
         if eps <= 0.0:
             raise ValueError("eps must be positive")
+        self.mode = mode
         self.eps = float(eps)
         self.scales_: np.ndarray | None = None
 
@@ -21,15 +28,14 @@ class TimeStepNormalizer:
         arr = np.asarray(field, dtype=np.float64)
         if arr.ndim != 2:
             raise ValueError(f"Expected 2D array (N_space, N_time), got shape {arr.shape}")
-        peak = np.max(np.abs(arr), axis=0, keepdims=True)
-        self.scales_ = np.where(peak > self.eps, peak, 1.0)
+        ref = np.max(arr, axis=0, keepdims=True) if self.mode == "max" else np.max(np.abs(arr), axis=0, keepdims=True)
+        self.scales_ = np.where(np.abs(ref) > self.eps, ref, 1.0)
         return self
 
     def transform(self, field: np.ndarray) -> np.ndarray:
         if self.scales_ is None:
             raise ValueError("TimeStepNormalizer must be fitted before transform")
-        arr = np.asarray(field, dtype=np.float64)
-        return arr / self.scales_
+        return np.asarray(field, dtype=np.float64) / self.scales_
 
     def fit_transform(self, field: np.ndarray) -> np.ndarray:
         return self.fit(field).transform(field)
@@ -37,8 +43,7 @@ class TimeStepNormalizer:
     def inverse_transform(self, field: np.ndarray) -> np.ndarray:
         if self.scales_ is None:
             raise ValueError("TimeStepNormalizer must be fitted before inverse_transform")
-        arr = np.asarray(field, dtype=np.float64)
-        return arr * self.scales_
+        return np.asarray(field, dtype=np.float64) * self.scales_
 
 
 @dataclass
@@ -54,28 +59,41 @@ class BubbleFieldDataset:
     time_values: np.ndarray
 
     @classmethod
-    def from_mat(cls, mat_path: str | Path, normalize_per_step: bool = False) -> BubbleFieldDataset:
+    def from_mat(
+        cls,
+        mat_path: str | Path,
+        normalize_per_step: bool = False,
+        norm_mode: str = "max",
+    ) -> BubbleFieldDataset:
         path = Path(mat_path)
         if not path.is_file():
             raise ValueError(f"Dataset file not found: {path}")
         raw = scipy.io.loadmat(str(path))
-        required = ("X", "t", "u", "v", "p", "phil")
-        missing = [k for k in required if k not in raw]
+
+        x_key = next((k for k in ("X", "X_star") if k in raw), None)
+        phi_key = next((k for k in ("phil", "phi") if k in raw), None)
+        missing = [k for k in ("t", "u", "v", "p") if k not in raw]
+        if x_key is None:
+            missing.append("X/X_star")
+        if phi_key is None:
+            missing.append("phil/phi")
         if missing:
             raise ValueError(f"Missing keys in {path}: {missing}")
 
-        spatial = np.asarray(raw["X"], dtype=np.float64)
+        spatial = np.asarray(raw[x_key], dtype=np.float64)
+        if spatial.ndim == 2 and spatial.shape[0] == 2 and spatial.shape[1] != 2:
+            spatial = spatial.T
         t_vec = np.asarray(raw["t"], dtype=np.float64).reshape(-1, 1)
         u_mat = np.asarray(raw["u"], dtype=np.float64)
         v_mat = np.asarray(raw["v"], dtype=np.float64)
         p_mat = np.asarray(raw["p"], dtype=np.float64)
-        phi_mat = np.asarray(raw["phil"], dtype=np.float64)
+        phi_mat = np.asarray(raw[phi_key], dtype=np.float64)
 
         if normalize_per_step:
-            u_mat = TimeStepNormalizer().fit_transform(u_mat)
-            v_mat = TimeStepNormalizer().fit_transform(v_mat)
-            p_mat = TimeStepNormalizer().fit_transform(p_mat)
-            phi_mat = TimeStepNormalizer().fit_transform(phi_mat)
+            u_mat = TimeStepNormalizer(mode=norm_mode).fit_transform(u_mat)
+            v_mat = TimeStepNormalizer(mode=norm_mode).fit_transform(v_mat)
+            p_mat = TimeStepNormalizer(mode=norm_mode).fit_transform(p_mat)
+            phi_mat = TimeStepNormalizer(mode=norm_mode).fit_transform(phi_mat)
 
         return cls.from_grid_matrices(spatial, t_vec, u_mat, v_mat, p_mat, phi_mat)
 
@@ -120,6 +138,19 @@ class BubbleFieldDataset:
             raise ValueError(f"n_samples must be in [1, {total}], got {n_samples}")
         rng = np.random.default_rng(seed)
         idx = rng.choice(total, size=n_samples, replace=False)
+        return self._slice(idx)
+
+    def split_train_eval(
+        self, n_train: int, n_eval: int, seed: int = 1234
+    ) -> tuple[BubbleFieldDataset, BubbleFieldDataset]:
+        total = self.coords.shape[0]
+        if n_train <= 0 or n_eval <= 0 or (n_train + n_eval) > total:
+            raise ValueError(f"Invalid split ({n_train}, {n_eval}) for dataset size {total}")
+        rng = np.random.default_rng(seed)
+        perm = rng.choice(total, size=n_train + n_eval, replace=False)
+        return self._slice(perm[:n_train]), self._slice(perm[n_train:])
+
+    def _slice(self, idx: np.ndarray) -> BubbleFieldDataset:
         return BubbleFieldDataset(
             coords=self.coords[idx],
             u=self.u[idx],

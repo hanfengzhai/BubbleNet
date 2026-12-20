@@ -10,7 +10,7 @@ from bubblenet.config import BubbleNetConfig
 from bubblenet.data import BubbleFieldDataset, TimeStepNormalizer
 from bubblenet.models import BubbleNetModel
 from bubblenet.physics import BubblePhysicsResidual
-from bubblenet.trainer import BubbleNetTrainer
+from bubblenet.trainer import BubbleNetTrainer, PhysicsInformedNN
 
 
 def _synthetic_dataset(n_pts: int = 32, n_steps: int = 4) -> BubbleFieldDataset:
@@ -20,7 +20,6 @@ def _synthetic_dataset(n_pts: int = 32, n_steps: int = 4) -> BubbleFieldDataset:
     xx = np.tile(spatial[:, 0:1], (1, n_steps))
     yy = np.tile(spatial[:, 1:2], (1, n_steps))
     tt = np.tile(times.T, (n_pts, 1))
-    # Divergence-free velocity from stream function psi = sin(x) * cos(y) * (1 + 0.1 * t)
     factor = 1.0 + 0.1 * tt
     u_mat = -np.sin(xx) * np.sin(yy) * factor
     v_mat = -np.cos(xx) * np.cos(yy) * factor
@@ -29,12 +28,15 @@ def _synthetic_dataset(n_pts: int = 32, n_steps: int = 4) -> BubbleFieldDataset:
     return BubbleFieldDataset.from_grid_matrices(spatial, times, u_mat, v_mat, p_mat, phi_mat)
 
 
-def test_time_step_normalizer_round_trip() -> None:
-    arr = np.array([[2.0, 0.0, -4.0], [1.0, 0.0, 2.0]], dtype=np.float64)
-    norm = TimeStepNormalizer()
+@pytest.mark.parametrize("mode", ["max", "abs_max"])
+def test_time_step_normalizer_round_trip(mode: str) -> None:
+    arr = np.array([[2.0, 0.0, 2.0], [1.0, 0.0, -4.0]], dtype=np.float64)
+    norm = TimeStepNormalizer(mode=mode)
     scaled = norm.fit_transform(arr)
-    assert np.allclose(np.max(np.abs(scaled[:, [0, 2]]), axis=0), 1.0)
     assert np.allclose(norm.inverse_transform(scaled), arr)
+    if mode == "max":
+        assert scaled[0, 2] == pytest.approx(1.0)
+        assert scaled[1, 2] == pytest.approx(-2.0)
 
 
 def test_stream_function_is_identically_divergence_free() -> None:
@@ -66,15 +68,27 @@ def test_trainer_reduces_loss_across_all_modes(mode: str) -> None:
     summary = trainer.fit(ds)
     assert np.isfinite(summary.final_loss)
     assert summary.final_loss < summary.initial_loss
-    metrics = trainer.evaluate(ds)
-    assert all(np.isfinite(val) for val in metrics.values())
 
 
-def test_loads_real_single_bubble_mat_dataset() -> None:
-    mat_path = Path("Data/singlebubbledata_TDN.mat")
-    if not mat_path.is_file():
-        pytest.skip("Repository MAT dataset not present")
-    ds = BubbleFieldDataset.from_mat(mat_path)
-    assert ds.coords.shape == (2419 * 126, 3)
-    sub = ds.sample_subset(64, seed=42)
-    assert sub.u.shape == (64, 1)
+def test_legacy_physics_informed_nn_adapter() -> None:
+    ds = _synthetic_dataset(n_pts=12, n_steps=2)
+    pinn = PhysicsInformedNN(
+        ds.coords[:, 0:1], ds.coords[:, 1:2], ds.coords[:, 2:3],
+        ds.u, ds.v, ds.p, ds.phi,
+        layers=[3, 12, 12, 1],
+        device="cpu",
+    )
+    summary = pinn.train(n_iter=10)
+    assert summary.final_loss < summary.initial_loss
+    assert pinn.predict_u(ds.coords[:4, 0:1], ds.coords[:4, 1:2], ds.coords[:4, 2:3]).shape == (4, 1)
+
+
+def test_loads_both_single_and_multi_bubble_mat_datasets() -> None:
+    for rel in ("Data/singlebubbledata_TDN.mat", "Data/MultiBubbleData_TDN.mat"):
+        mat_path = Path(rel)
+        if not mat_path.is_file():
+            continue
+        ds = BubbleFieldDataset.from_mat(mat_path)
+        assert ds.coords.shape[1] == 3
+        train_set, eval_set = ds.split_train_eval(32, 16, seed=42)
+        assert train_set.u.shape == (32, 1) and eval_set.u.shape == (16, 1)

@@ -75,12 +75,12 @@ class BubbleNetModel(nn.Module):
         p_val = self.p_net(coords)
         phi_val = self.phi_net(coords)
         if self.mode == "dnn":
-            assert self.u_net is not None and self.v_net is not None
-            u_val = self.u_net(coords)
-            v_val = self.v_net(coords)
-            return {"u": u_val, "v": v_val, "p": p_val, "phi": phi_val}
+            if self.u_net is None or self.v_net is None:
+                raise RuntimeError("Velocity subnetworks are not initialized for dnn mode")
+            return {"u": self.u_net(coords), "v": self.v_net(coords), "p": p_val, "phi": phi_val}
 
-        assert self.psi_net is not None
+        if self.psi_net is None:
+            raise RuntimeError("Stream-function subnetwork is not initialized")
         psi = self.psi_net(coords)
         ones = torch.ones_like(psi)
         u_val = torch.autograd.grad(psi, y, grad_outputs=ones, create_graph=create_graph, retain_graph=True)[0]

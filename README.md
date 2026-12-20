@@ -12,11 +12,11 @@ BubbleNet combines three components:
 2. Exact divergence-free velocity fields derived through automatic differentiation: u = ∂ψ/∂y and v = -∂ψ/∂x, with optional two-phase Navier-Stokes and conservative phase-field PDE residuals (`mode="pinn_v2"`).
 3. A time-discretized normalizer (`TimeStepNormalizer`) that scales each snapshot column by its peak magnitude.
 
-![BubbleNet overview](/Documents/figures/fig6.jpg)
+![BubbleNet overview](Documents/figures/fig6.jpg)
 
-![Single bubble predictions compared with CFD reference](/Documents/figures/phil.png)
+![Single bubble predictions compared with CFD reference](Documents/figures/phil.png)
 
-![Multiple bubble predictions compared with CFD reference](/Documents/figures/phi_sys.png)
+![Multiple bubble predictions compared with CFD reference](Documents/figures/phi_sys.png)
 
 ## Modern PyTorch 2 Package
 

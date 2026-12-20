@@ -4,7 +4,7 @@ from bubblenet.config import BubbleNetConfig, FluidProperties
 from bubblenet.data import BubbleFieldDataset, TimeStepNormalizer
 from bubblenet.models import BubbleNetModel, CoordinateMLP
 from bubblenet.physics import BubblePhysicsResidual
-from bubblenet.trainer import BubbleNetTrainer, TrainingSummary
+from bubblenet.trainer import BubbleNetTrainer, PhysicsInformedNN, TrainingSummary
 
 __all__ = [
     "BubbleNetConfig",
@@ -15,5 +15,6 @@ __all__ = [
     "BubbleNetModel",
     "BubblePhysicsResidual",
     "BubbleNetTrainer",
+    "PhysicsInformedNN",
     "TrainingSummary",
 ]

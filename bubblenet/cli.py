@@ -18,6 +18,8 @@ class BubbleNetRunner:
         parser.add_argument("--data", type=Path, default=Path("Data/singlebubbledata_TDN.mat"))
         parser.add_argument("--mode", choices=["dnn", "semi_pinn", "pinn_v2"], default="semi_pinn")
         parser.add_argument("--samples", type=int, default=2000)
+        parser.add_argument("--eval-samples", type=int, default=500)
+        parser.add_argument("--normalize-per-step", action="store_true")
         parser.add_argument("--adam-steps", type=int, default=500)
         parser.add_argument("--lbfgs-steps", type=int, default=50)
         parser.add_argument("--seed", type=int, default=1234)
@@ -26,8 +28,11 @@ class BubbleNetRunner:
         return parser
 
     def execute(self, args: argparse.Namespace) -> dict[str, float]:
-        dataset = BubbleFieldDataset.from_mat(args.data)
-        train_set = dataset.sample_subset(min(args.samples, dataset.coords.shape[0]), seed=args.seed)
+        dataset = BubbleFieldDataset.from_mat(args.data, normalize_per_step=args.normalize_per_step)
+        total = dataset.coords.shape[0]
+        n_train = min(args.samples, max(1, total - 1))
+        n_eval = min(args.eval_samples, max(1, total - n_train))
+        train_set, eval_set = dataset.split_train_eval(n_train, n_eval, seed=args.seed)
         lb, ub = dataset.bounds()
         config = BubbleNetConfig(
             mode=args.mode,
@@ -38,7 +43,7 @@ class BubbleNetRunner:
         )
         trainer = BubbleNetTrainer(config, lb, ub)
         summary = trainer.fit(train_set)
-        metrics = trainer.evaluate(train_set)
+        metrics = trainer.evaluate(eval_set)
         metrics["initial_loss"] = summary.initial_loss
         metrics["final_loss"] = summary.final_loss
         if args.output_json is not None:
@@ -50,5 +55,4 @@ class BubbleNetRunner:
 if __name__ == "__main__":
     runner = BubbleNetRunner()
     parsed = runner.build_parser().parse_args()
-    result = runner.execute(parsed)
-    print(json.dumps(result, indent=2))
+    print(json.dumps(runner.execute(parsed), indent=2))

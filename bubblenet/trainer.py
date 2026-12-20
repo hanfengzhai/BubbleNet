@@ -91,14 +91,14 @@ class BubbleNetTrainer:
                 lbfgs.zero_grad()
                 loss_val = self.compute_loss(batch)
                 loss_val.backward()
-                history.append(float(loss_val.detach().cpu().item()))
                 return loss_val
 
             lbfgs.step(closure)
+            post_lbfgs = float(self.compute_loss(batch).detach().cpu().item())
+            history.append(post_lbfgs)
 
         if not history:
-            initial = float(self.compute_loss(batch).detach().cpu().item())
-            history.append(initial)
+            history.append(float(self.compute_loss(batch).detach().cpu().item()))
         return TrainingSummary(
             initial_loss=history[0],
             final_loss=history[-1],
@@ -126,3 +126,67 @@ class BubbleNetTrainer:
             err = float(np.linalg.norm(target - pred[name])) / (denom if denom > 1e-12 else 1.0)
             metrics[f"rel_l2_{name}"] = err
         return metrics
+
+
+class PhysicsInformedNN:
+    """Backward-compatible adapter matching Code/bubble_PhysNet.py in PyTorch 2."""
+
+    def __init__(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        t: np.ndarray,
+        u: np.ndarray,
+        v: np.ndarray,
+        p: np.ndarray,
+        phil: np.ndarray,
+        layers: list[int] | tuple[int, ...],
+        mode: str = "semi_pinn",
+        device: str = "auto",
+    ) -> None:
+        coords = np.concatenate(
+            [np.asarray(x, dtype=np.float64).reshape(-1, 1), np.asarray(y, dtype=np.float64).reshape(-1, 1), np.asarray(t, dtype=np.float64).reshape(-1, 1)],
+            axis=1,
+        )
+        self.dataset = BubbleFieldDataset(
+            coords=coords,
+            u=np.asarray(u, dtype=np.float64).reshape(-1, 1),
+            v=np.asarray(v, dtype=np.float64).reshape(-1, 1),
+            p=np.asarray(p, dtype=np.float64).reshape(-1, 1),
+            phi=np.asarray(phil, dtype=np.float64).reshape(-1, 1),
+            spatial_coords=coords[:, :2],
+            time_values=coords[:, 2:3],
+        )
+        hidden = tuple(int(w) for w in layers[1:-1]) if len(layers) > 2 else (30,)
+        lb, ub = self.dataset.bounds()
+        self.config = BubbleNetConfig(mode=mode, hidden_layers=hidden, adam_steps=0, lbfgs_steps=0, device=device)
+        self.trainer = BubbleNetTrainer(self.config, lb, ub)
+
+    def train(self, n_iter: int, lbfgs_steps: int = 0) -> TrainingSummary:
+        self.trainer.config = BubbleNetConfig(
+            mode=self.config.mode,
+            hidden_layers=self.config.hidden_layers,
+            adam_steps=int(n_iter),
+            lbfgs_steps=int(lbfgs_steps),
+            device=self.config.device,
+        )
+        return self.trainer.fit(self.dataset)
+
+    def _predict_all(self, x_star: np.ndarray, y_star: np.ndarray, t_star: np.ndarray) -> dict[str, np.ndarray]:
+        coords = np.concatenate(
+            [np.asarray(x_star).reshape(-1, 1), np.asarray(y_star).reshape(-1, 1), np.asarray(t_star).reshape(-1, 1)],
+            axis=1,
+        )
+        return self.trainer.predict(coords)
+
+    def predict_u(self, x_star: np.ndarray, y_star: np.ndarray, t_star: np.ndarray) -> np.ndarray:
+        return self._predict_all(x_star, y_star, t_star)["u"]
+
+    def predict_v(self, x_star: np.ndarray, y_star: np.ndarray, t_star: np.ndarray) -> np.ndarray:
+        return self._predict_all(x_star, y_star, t_star)["v"]
+
+    def predict_p(self, x_star: np.ndarray, y_star: np.ndarray, t_star: np.ndarray) -> np.ndarray:
+        return self._predict_all(x_star, y_star, t_star)["p"]
+
+    def predict_phil(self, x_star: np.ndarray, y_star: np.ndarray, t_star: np.ndarray) -> np.ndarray:
+        return self._predict_all(x_star, y_star, t_star)["phi"]
