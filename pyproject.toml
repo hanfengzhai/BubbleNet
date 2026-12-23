@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bubblenet"
-version = "2.1.1"
+version = "2.2.0"
 description = "Physics-informed neural networks for microfluidic bubble flow in PyTorch 2"
 readme = "README.md"
 requires-python = ">=3.9"
